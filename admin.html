@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>상품 정보 관리 · 데일리핏</title>
+<style>
+  * { box-sizing: border-box; }
+  :root {
+    color-scheme: light;
+    --ink: #21251f;
+    --muted: #586256;
+    --line: #d9dfd5;
+    --surface: #fff;
+    --accent: #254f39;
+    --error: #a2212c;
+    font-family: "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+    color: var(--ink);
+    background: #f4f6f1;
+  }
+  body { margin: 0; }
+  button, input, select { font: inherit; color: inherit; }
+  button, .preview { min-height: 42px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; background: var(--surface); font-weight: 650; }
+  button { cursor: pointer; }
+  button:disabled { cursor: default; background: #e9ede7; color: #626b5f; border-color: transparent; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  [hidden] { display: none !important; }
+  .top { background: var(--surface); border-bottom: 1px solid var(--line); }
+  .top-inner, main { width: min(100% - 32px, 880px); margin: auto; }
+  .top-inner, .section-heading, .actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+  .top-inner { padding: 14px 0; }
+  .brand { font-size: 19px; font-weight: 800; }
+  .roles, .top-actions, .action-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+  .roles { padding: 3px; background: #edf1eb; border-radius: 10px; }
+  .roles button { min-height: 36px; border-color: transparent; background: transparent; }
+  .roles button[aria-pressed="true"] { background: var(--surface); color: var(--accent); border-color: var(--line); }
+  main { padding: 32px 0 40px; }
+  h1, h2, p { margin: 0; }
+  h1 { font-size: clamp(26px, 6vw, 34px); letter-spacing: -.04em; }
+  h2 { font-size: 18px; }
+  .panel { margin-top: 16px; padding: clamp(16px, 3vw, 24px); border: 1px solid var(--line); background: var(--surface); border-radius: 14px; }
+  .section-heading { margin-bottom: 16px; }
+  .product { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px 20px; align-items: end; }
+  .field { display: grid; gap: 7px; min-width: 0; font-size: 14px; font-weight: 650; }
+  input, select { width: 100%; min-width: 0; min-height: 42px; padding: 8px 10px; border: 1px solid #bfc9bd; border-radius: 7px; background: var(--surface); font-weight: 450; }
+  input:disabled, select:disabled { color: var(--muted); background: #f4f6f2; opacity: 1; }
+  [aria-invalid="true"] { border-color: var(--error); }
+  .preview { display: inline-flex; align-items: center; text-decoration: none; }
+  .status { display: inline-block; padding: 6px 10px; border-radius: 100px; background: #edf0eb; color: var(--muted); font-size: 13px; font-weight: 750; }
+  .status[data-status="검수 완료"] { background: #e5f0e7; color: #255137; }
+  .status[data-status="검수 대기"] { background: #fdf1d5; color: #6a480d; }
+  .status[data-status="수정 요청"] { background: #f9e7e9; color: #8e2631; }
+  fieldset { margin: 0; min-inline-size: 0; padding: 0; border: 0; }
+  .table-wrap { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; text-align: left; }
+  th, td { padding: 8px; border-bottom: 1px solid var(--line); }
+  th { font-size: 13px; white-space: nowrap; }
+  thead { background: #f4f6f2; }
+  td input { min-width: 62px; }
+  .fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .wide { grid-column: 1 / -1; }
+  .error { margin-top: 8px; color: var(--error); font-size: 14px; }
+  .error:empty, #notice:empty { margin: 0; }
+  .primary { background: var(--accent); color: white; border-color: var(--accent); }
+  #notice { color: var(--muted); font-size: 14px; }
+  @media (max-width: 560px) {
+    main { padding-top: 22px; }
+    .fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .product { grid-template-columns: 1fr; }
+    .preview { justify-self: start; }
+  }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="top-inner">
+    <span class="brand">데일리핏 운영자</span>
+    <div class="top-actions">
+      <div class="roles" role="group" aria-label="역할">
+        <button type="button" id="author" aria-pressed="true">작성자</button>
+        <button type="button" id="reviewer" aria-pressed="false">검토자</button>
+      </div>
+      <button type="button" id="reset" disabled>데이터 초기화</button>
+    </div>
+  </div>
+</header>
+<main>
+  <h1>상품 정보 관리</h1>
+  <p id="storage-error" class="error" role="alert"></p>
+  <form id="editor" novalidate hidden>
+    <section class="panel product" aria-label="상품 선택">
+      <label class="field" for="item">상품 번호
+        <select id="item"></select>
+      </label>
+      <a class="preview" id="preview" href="a.html" target="_blank">상품 페이지 열기 ↗</a>
+    </section>
+
+    <fieldset id="details" disabled>
+      <section class="panel" aria-labelledby="measure-heading">
+        <div class="section-heading">
+          <h2 id="measure-heading">실측 항목 × 사이즈 (cm)</h2>
+          <span class="status" id="status" role="status"></span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr id="measure-head"></tr></thead>
+            <tbody id="measure-body"></tbody>
+          </table>
+        </div>
+        <p id="measure-error" class="error" aria-live="polite"></p>
+      </section>
+
+      <section class="panel" aria-labelledby="model-heading">
+        <div class="section-heading"><h2 id="model-heading">모델 착용 정보</h2></div>
+        <div class="fields">
+          <label class="field">모델 키 (cm)
+            <input id="height" type="number" min="1" max="200" step="any" required aria-describedby="height-error">
+          </label>
+          <label class="field">모델 몸무게 (kg)
+            <input id="weight" type="number" min="0" step="any" required aria-describedby="weight-error">
+          </label>
+          <label class="field">착용 사이즈
+            <select id="size" required></select>
+          </label>
+        </div>
+        <p id="height-error" class="error" aria-live="polite"></p>
+        <p id="weight-error" class="error" aria-live="polite"></p>
+      </section>
+
+      <section class="panel" aria-labelledby="display-heading">
+        <div class="section-heading"><h2 id="display-heading">상품 페이지 노출</h2></div>
+        <div class="fields">
+          <label class="field wide">뱃지 문구
+            <input id="badge" type="text" required>
+          </label>
+          <label class="field">노출 시작일
+            <input id="start" type="date" required aria-describedby="period-error">
+          </label>
+          <label class="field">노출 종료일
+            <input id="end" type="date" required aria-describedby="period-error">
+          </label>
+        </div>
+        <p id="period-error" class="error" aria-live="polite"></p>
+      </section>
+    </fieldset>
+
+    <div class="panel actions">
+      <p id="notice" role="status"></p>
+      <div class="action-buttons">
+        <button type="submit" id="submit" class="primary" disabled>검수 요청</button>
+        <button type="button" id="return" disabled hidden>수정 요청</button>
+        <button type="button" id="approve" class="primary" disabled hidden>승인</button>
+      </div>
+    </div>
+  </form>
+</main>
+
+<script>
+const reviewKeyPrefix = "dailyfit.product-review.";
+const statuses = { empty: "미입력", pending: "검수 대기", approved: "검수 완료", returned: "수정 요청" };
+const numberError = "숫자(cm)로 입력해주세요";
+const byId = (id) => document.getElementById(id);
+const form = byId("editor");
+const item = byId("item");
+const details = byId("details");
+const submit = byId("submit");
+const approve = byId("approve");
+const requestChanges = byId("return");
+const height = byId("height");
+const weight = byId("weight");
+const size = byId("size");
+const badge = byId("badge");
+const start = byId("start");
+const end = byId("end");
+const notice = byId("notice");
+const storageError = byId("storage-error");
+
+let catalog;
+let product;
+let record;
+let savedRecord;
+let measureInputs;
+let role = "author";
+
+function getInitialRecord() {
+  const approved = product.measure || product.model
+    ? { measure: product.measure, model: product.model }
+    : null;
+  return { status: approved ? statuses.approved : statuses.empty, approved };
+}
+
+function readRecord() {
+  storageError.textContent = "";
+  savedRecord = localStorage.getItem(reviewKeyPrefix + product.itemId);
+  try {
+    record = JSON.parse(savedRecord) ?? getInitialRecord();
+  } catch {
+    record = getInitialRecord();
+  }
+}
+
+function loadProduct() {
+  product = catalog.find(({ itemId }) => itemId === item.value);
+  readRecord();
+  notice.textContent = "";
+  const values = record.submission ?? record.approved ?? {};
+  byId("preview").href = `a.html?item=${product.itemId}`;
+  const header = byId("measure-head");
+  header.replaceChildren();
+  for (const heading of ["사이즈", ...product.measurementColumns]) {
+    const cell = document.createElement("th");
+    cell.scope = "col";
+    cell.textContent = heading;
+    header.append(cell);
+  }
+
+  const body = byId("measure-body");
+  body.replaceChildren();
+  measureInputs = product.sizes.map(({ size: rowSize }) => {
+    const row = body.insertRow();
+    const label = document.createElement("th");
+    label.scope = "row";
+    label.textContent = rowSize;
+    row.append(label);
+    return product.measurementColumns.map((column, index) => {
+      const input = document.createElement("input");
+      input.type = "number";
+      input.min = 1;
+      input.max = 200;
+      input.step = "any";
+      input.required = true;
+      input.setAttribute("aria-label", `${rowSize} ${column} (cm)`);
+      input.setAttribute("aria-describedby", "measure-error");
+      input.value = values.measure?.[rowSize]?.[index] ?? "";
+      row.insertCell().append(input);
+      return input;
+    });
+  });
+
+  height.value = values.model?.height ?? "";
+  weight.value = values.model?.weight ?? "";
+  size.replaceChildren(new Option("선택", ""), ...product.sizes.map(({ size }) => new Option(size)));
+  size.value = values.model?.size ?? "";
+  badge.value = values.badge ?? "";
+  start.value = values.start ?? "";
+  end.value = values.end ?? "";
+  renderState();
+}
+
+function validate() {
+  const measurements = measureInputs.flat();
+  const badCm = (input) => input.validity.badInput || (input.value !== "" && !input.validity.valid);
+  const badMeasure = measurements.map((input) => {
+    const invalid = badCm(input);
+    input.setAttribute("aria-invalid", invalid);
+    return invalid;
+  }).includes(true);
+  const badHeight = badCm(height);
+  const badWeight = weight.validity.badInput || (weight.value !== "" && weight.valueAsNumber <= 0);
+  const badPeriod = start.validity.badInput || end.validity.badInput ||
+    (start.value !== "" && end.value !== "" && start.valueAsNumber > end.valueAsNumber);
+
+  byId("measure-error").textContent = badMeasure ? numberError : "";
+  byId("height-error").textContent = badHeight ? numberError : "";
+  byId("weight-error").textContent = badWeight ? "숫자(kg)로 입력해주세요" : "";
+  byId("period-error").textContent = badPeriod ? "노출 기간을 확인해주세요" : "";
+  height.setAttribute("aria-invalid", badHeight);
+  weight.setAttribute("aria-invalid", badWeight);
+  start.setAttribute("aria-invalid", badPeriod);
+  end.setAttribute("aria-invalid", badPeriod);
+
+  const filled = [height, weight, size, badge, start, end, ...measurements].every((input) => input.value.trim());
+  submit.disabled = details.disabled || !filled || badMeasure || badHeight || badWeight || badPeriod;
+}
+
+function renderState() {
+  const pending = record.status === statuses.pending;
+  details.disabled = role !== "author" || pending;
+  submit.hidden = role !== "author";
+  approve.hidden = requestChanges.hidden = role !== "reviewer";
+  approve.disabled = requestChanges.disabled = !pending || !record.submission;
+  byId("author").setAttribute("aria-pressed", role === "author");
+  byId("reviewer").setAttribute("aria-pressed", role === "reviewer");
+  byId("status").textContent = byId("status").dataset.status = record.status;
+  validate();
+}
+
+function save(nextRecord) {
+  const key = reviewKeyPrefix + product.itemId;
+  try {
+    if (localStorage.getItem(key) !== savedRecord) {
+      loadProduct();
+      notice.textContent = "다른 탭에서 변경된 상품 정보를 불러왔습니다.";
+      return;
+    }
+    localStorage.setItem(key, JSON.stringify(nextRecord));
+    loadProduct();
+  } catch {
+    storageError.textContent = "브라우저에 상품 정보를 저장하지 못했습니다.";
+  }
+}
+
+form.addEventListener("input", validate);
+form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  validate();
+  if (submit.disabled || submit.hidden) return;
+
+  const measure = Object.fromEntries(product.sizes.map(({ size }, index) =>
+    [size, measureInputs[index].map((input) => input.valueAsNumber)]
+  ));
+  const submission = {
+    measure,
+    model: { height: height.valueAsNumber, weight: weight.valueAsNumber, size: size.value },
+    badge: badge.value.trim(),
+    start: start.value,
+    end: end.value
+  };
+  save({ ...record, status: statuses.pending, submission });
+});
+
+approve.addEventListener("click", () => {
+  if (role === "reviewer" && !approve.disabled) {
+    save({ status: statuses.approved, approved: record.submission });
+  }
+});
+requestChanges.addEventListener("click", () => {
+  if (role === "reviewer" && !requestChanges.disabled) {
+    save({ ...record, status: statuses.returned });
+  }
+});
+
+for (const nextRole of ["author", "reviewer"]) {
+  byId(nextRole).addEventListener("click", () => {
+    role = nextRole;
+    if (record) {
+      if (localStorage.getItem(reviewKeyPrefix + product.itemId) !== savedRecord) loadProduct();
+      else renderState();
+    }
+  });
+}
+item.addEventListener("change", loadProduct);
+window.addEventListener("storage", (event) => {
+  if (!record || (role === "author" && record.status !== statuses.pending)) return;
+  if (event.key === null || event.key === reviewKeyPrefix + product.itemId) loadProduct();
+});
+byId("reset").addEventListener("click", () => {
+  try {
+    for (const { itemId } of catalog) localStorage.removeItem(reviewKeyPrefix + itemId);
+    role = "author";
+    item.value = "1001";
+    loadProduct();
+    notice.textContent = "데이터를 초기화했습니다.";
+  } catch {
+    storageError.textContent = "브라우저에서 상품 정보를 초기화하지 못했습니다.";
+  }
+});
+
+async function initialize() {
+  try {
+    const response = await fetch("a.html");
+    if (!response.ok) throw new Error("Catalog unavailable");
+    const page = new DOMParser().parseFromString(await response.text(), "text/html");
+    catalog = JSON.parse(page.getElementById("product-catalog").textContent);
+  } catch {
+    storageError.textContent = "상품 정보를 불러오지 못했습니다.";
+    return;
+  }
+  try {
+    item.replaceChildren(...catalog.map((entry) => new Option(`${entry.itemId} · ${entry.name}`, entry.itemId)));
+    item.value = "1001";
+    loadProduct();
+    form.hidden = false;
+    byId("reset").disabled = false;
+  } catch {
+    storageError.textContent = "브라우저의 상품 정보 저장소를 열지 못했습니다.";
+  }
+}
+initialize();
+</script>
+</body>
+</html>
