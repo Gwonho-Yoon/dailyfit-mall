@@ -89,18 +89,31 @@
   <p id="storage-error" class="error" role="alert"></p>
   <form id="editor" novalidate hidden>
     <section class="panel product" aria-label="상품 선택">
-      <label class="field" for="item">상품 번호
+      <label class="field" for="item">상품 선택
         <select id="item"></select>
       </label>
       <a class="preview" id="preview" href="a.html" target="_blank">상품 페이지 열기 ↗</a>
     </section>
 
     <fieldset id="details" disabled>
-      <section class="panel" aria-labelledby="measure-heading">
+      <section class="panel" aria-labelledby="product-heading">
         <div class="section-heading">
-          <h2 id="measure-heading">실측 항목 × 사이즈 (cm)</h2>
+          <h2 id="product-heading">기본 상품 정보</h2>
           <span class="status" id="status" role="status"></span>
         </div>
+        <div class="fields">
+          <label class="field">제품명
+            <input id="product-name" type="text" required>
+          </label>
+          <label class="field">상품 번호
+            <input id="product-number" type="text" inputmode="numeric" required aria-describedby="number-error">
+          </label>
+        </div>
+        <p id="number-error" class="error" aria-live="polite"></p>
+      </section>
+
+      <section class="panel" aria-labelledby="measure-heading">
+        <div class="section-heading"><h2 id="measure-heading">실측 항목 × 사이즈 (cm)</h2></div>
         <div class="table-wrap">
           <table>
             <thead><tr id="measure-head"></tr></thead>
@@ -163,6 +176,8 @@ const byId = (id) => document.getElementById(id);
 const form = byId("editor");
 const item = byId("item");
 const details = byId("details");
+const productName = byId("product-name");
+const productNumber = byId("product-number");
 const submit = byId("submit");
 const approve = byId("approve");
 const requestChanges = byId("return");
@@ -182,6 +197,25 @@ let savedRecord;
 let measureInputs;
 let role = "author";
 
+function parseRecord(stored) {
+  try {
+    return JSON.parse(stored);
+  } catch {
+    return null;
+  }
+}
+
+function readApproved(entry) {
+  return parseRecord(localStorage.getItem(reviewKeyPrefix + entry.itemId))?.approved;
+}
+
+function refreshProductOptions() {
+  for (const [index, entry] of catalog.entries()) {
+    const approved = readApproved(entry);
+    item.options[index].textContent = `${approved?.itemNumber ?? entry.itemId} · ${approved?.name ?? entry.name}`;
+  }
+}
+
 function getInitialRecord() {
   const approved = product.measure || product.model
     ? { measure: product.measure, model: product.model }
@@ -192,11 +226,7 @@ function getInitialRecord() {
 function readRecord() {
   storageError.textContent = "";
   savedRecord = localStorage.getItem(reviewKeyPrefix + product.itemId);
-  try {
-    record = JSON.parse(savedRecord) ?? getInitialRecord();
-  } catch {
-    record = getInitialRecord();
-  }
+  record = parseRecord(savedRecord) ?? getInitialRecord();
 }
 
 function loadProduct() {
@@ -204,7 +234,10 @@ function loadProduct() {
   readRecord();
   notice.textContent = "";
   const values = record.submission ?? record.approved ?? {};
-  byId("preview").href = `a.html?item=${product.itemId}`;
+  refreshProductOptions();
+  byId("preview").href = `a.html?item=${encodeURIComponent(record.approved?.itemNumber ?? product.itemId)}`;
+  productName.value = values.name ?? record.approved?.name ?? product.name;
+  productNumber.value = values.itemNumber ?? record.approved?.itemNumber ?? product.itemId;
   const header = byId("measure-head");
   header.replaceChildren();
   for (const heading of ["사이즈", ...product.measurementColumns]) {
@@ -247,6 +280,29 @@ function loadProduct() {
   renderState();
 }
 
+function itemNumberError(number) {
+  if (!number) return "";
+  if (!/^\d+$/.test(number)) return "상품 번호는 숫자로 입력해주세요";
+  const duplicate = catalog.some((entry) => entry !== product &&
+    (entry.itemId === number || readApproved(entry)?.itemNumber === number));
+  return duplicate ? "이미 사용 중인 상품 번호입니다" : "";
+}
+
+function isIdentityOnlyChange() {
+  const current = record.approved ?? {};
+  if (productName.value.trim() === (current.name ?? product.name) &&
+      productNumber.value.trim() === (current.itemNumber ?? product.itemId)) return false;
+  const unchangedMeasurements = product.sizes.every(({ size: rowSize }, row) =>
+    measureInputs[row].every((input, column) => input.value === String(current.measure?.[rowSize]?.[column] ?? ""))
+  );
+  return unchangedMeasurements &&
+    height.value === String(current.model?.height ?? "") &&
+    weight.value === String(current.model?.weight ?? "") &&
+    size.value === (current.model?.size ?? "") &&
+    badge.value.trim() === (current.badge ?? "") &&
+    start.value === (current.start ?? "") && end.value === (current.end ?? "");
+}
+
 function validate() {
   const measurements = measureInputs.flat();
   const badCm = (input) => input.validity.badInput || (input.value !== "" && !input.validity.valid);
@@ -269,8 +325,18 @@ function validate() {
   start.setAttribute("aria-invalid", badPeriod);
   end.setAttribute("aria-invalid", badPeriod);
 
+  const number = productNumber.value.trim();
+  const numberIssue = itemNumberError(number);
+  const name = productName.value.trim();
+  byId("number-error").textContent = numberIssue;
+  productNumber.setAttribute("aria-invalid", Boolean(numberIssue));
+
   const filled = [height, weight, size, badge, start, end, ...measurements].every((input) => input.value.trim());
-  submit.disabled = details.disabled || !filled || badMeasure || badHeight || badWeight || badPeriod;
+  submit.disabled = details.disabled || !number || !name || !!numberIssue ||
+    (!filled && !isIdentityOnlyChange()) || badMeasure || badHeight || badWeight || badPeriod;
+  const pending = record.status === statuses.pending && Boolean(record.submission);
+  requestChanges.disabled = !pending;
+  approve.disabled = !pending || Boolean(itemNumberError(record.submission?.itemNumber));
 }
 
 function renderState() {
@@ -278,7 +344,6 @@ function renderState() {
   details.disabled = role !== "author" || pending;
   submit.hidden = role !== "author";
   approve.hidden = requestChanges.hidden = role !== "reviewer";
-  approve.disabled = requestChanges.disabled = !pending || !record.submission;
   byId("author").setAttribute("aria-pressed", role === "author");
   byId("reviewer").setAttribute("aria-pressed", role === "reviewer");
   byId("status").textContent = byId("status").dataset.status = record.status;
@@ -306,10 +371,17 @@ form.addEventListener("submit", (event) => {
   validate();
   if (submit.disabled || submit.hidden) return;
 
+  const identity = { name: productName.value.trim(), itemNumber: productNumber.value.trim() };
+  if (isIdentityOnlyChange()) {
+    const submission = { ...record.approved, ...identity };
+    save({ ...record, status: statuses.pending, submission });
+    return;
+  }
   const measure = Object.fromEntries(product.sizes.map(({ size }, index) =>
     [size, measureInputs[index].map((input) => input.valueAsNumber)]
   ));
   const submission = {
+    ...identity,
     measure,
     model: { height: height.valueAsNumber, weight: weight.valueAsNumber, size: size.value },
     badge: badge.value.trim(),
@@ -320,6 +392,7 @@ form.addEventListener("submit", (event) => {
 });
 
 approve.addEventListener("click", () => {
+  validate();
   if (role === "reviewer" && !approve.disabled) {
     save({ status: statuses.approved, approved: record.submission });
   }
@@ -341,8 +414,14 @@ for (const nextRole of ["author", "reviewer"]) {
 }
 item.addEventListener("change", loadProduct);
 window.addEventListener("storage", (event) => {
-  if (!record || (role === "author" && record.status !== statuses.pending)) return;
-  if (event.key === null || event.key === reviewKeyPrefix + product.itemId) loadProduct();
+  if (!record || (event.key !== null && !event.key.startsWith(reviewKeyPrefix))) return;
+  if ((role === "reviewer" || record.status === statuses.pending) &&
+      (event.key === null || event.key === reviewKeyPrefix + product.itemId)) {
+    loadProduct();
+  } else {
+    refreshProductOptions();
+    validate();
+  }
 });
 byId("reset").addEventListener("click", () => {
   try {
@@ -367,7 +446,7 @@ async function initialize() {
     return;
   }
   try {
-    item.replaceChildren(...catalog.map((entry) => new Option(`${entry.itemId} · ${entry.name}`, entry.itemId)));
+    item.replaceChildren(...catalog.map(({ itemId }) => new Option("", itemId)));
     item.value = "1001";
     loadProduct();
     form.hidden = false;

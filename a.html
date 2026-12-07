@@ -40,8 +40,10 @@
   .counter { position: absolute; right: 12px; bottom: 12px; background: rgba(0,0,0,0.45); color: #FFF; font-size: 12px; padding: 3px 9px; border-radius: 10px; }
   .info { padding: 16px; border-bottom: 8px solid #F5F5F5; }
   .info .brand { font-size: 13px; color: #666; }
+  .info .product-number { margin-top: 4px; font-size: 12px; color: #666; }
   .product-badge { display: inline-block; margin-top: 10px; padding: 4px 9px; border-radius: 6px; background: #F3EFE8; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
   .info .name { font-size: 18px; margin-top: 4px; }
+  .name, .product-number, .cart-item .tx { overflow-wrap: anywhere; }
   .info .origin { font-size: 13px; color: #AAA; text-decoration: line-through; margin-top: 10px; }
   .info .price-row { font-size: 20px; margin-top: 2px; }
   .info .rv { font-size: 13px; color: #666; margin-top: 8px; }
@@ -219,7 +221,12 @@ const PRODUCTS = [
 // ===================================================
 // 2. 화면 상태
 // ===================================================
-const linkedProduct = PRODUCTS.find(({ itemId }) => itemId === new URLSearchParams(location.search).get("item"));
+const reviewKeyPrefix = "dailyfit.product-review.";
+const linkedNumber = new URLSearchParams(location.search).get("item");
+const linkedProduct = linkedNumber && (
+  PRODUCTS.find(({ itemId }) => itemId === linkedNumber) ??
+  PRODUCTS.find((product) => getApprovedReview(product)?.itemNumber === linkedNumber)
+);
 const state = {
   page: linkedProduct ? "detail" : "home", // home | detail | cart | done
   productId: linkedProduct?.id ?? null,
@@ -239,7 +246,6 @@ const salePrice = (p) => Math.round(p.price * (100 - p.discount) / 100 / 100) * 
 const findProduct = (id) => PRODUCTS.find((p) => p.id === id);
 const cartCount = () => state.cart.reduce((s, i) => s + i.qty, 0);
 
-const reviewKeyPrefix = "dailyfit.product-review.";
 function readApprovedReview(stored) {
   try {
     return JSON.parse(stored)?.approved ?? null;
@@ -248,13 +254,16 @@ function readApprovedReview(stored) {
   }
 }
 
-function publishedProduct(product) {
-  let approved;
+function getApprovedReview(product) {
   try {
-    approved = readApprovedReview(localStorage.getItem(reviewKeyPrefix + product.itemId));
+    return readApprovedReview(localStorage.getItem(reviewKeyPrefix + product.itemId));
   } catch {
-    // Keep the catalog available when browser storage cannot be read.
+    return null;
   }
+}
+
+function publishedProduct(product) {
+  const approved = getApprovedReview(product);
   let data = approved ?? product;
   if (approved?.start && approved?.end) {
     const now = new Date();
@@ -264,6 +273,8 @@ function publishedProduct(product) {
   }
   return {
     ...product,
+    name: approved?.name ?? product.name,
+    itemNumber: approved?.itemNumber ?? product.itemId,
     measure: data.measure ? { cols: product.measurementColumns, rows: data.measure } : null,
     model: data.model,
     badge: data.badge
@@ -273,7 +284,7 @@ function publishedProduct(product) {
 function escapeText(value) {
   const element = document.createElement("span");
   element.textContent = value;
-  return element.innerHTML;
+  return element.innerHTML.replaceAll('"', "&quot;");
 }
 
 // 한 탭의 실험 이벤트를 서버 연결 없이 검수할 수 있도록 보관한다.
@@ -317,7 +328,7 @@ function productImage(p, w) {
     skirt: '<path d="M48 18 H102 L138 205 H12 Z"/>',
     bag: '<path d="M25 80 H125 L132 200 H18 Z"/><path d="M50 80 C50 30 100 30 100 80" stroke="#8A7A60" stroke-width="7" fill="none"/>'
   };
-  return `<svg width="${w}" height="${Math.round(w * 220 / 150)}" viewBox="0 0 150 220" fill="${p.color}" stroke="rgba(0,0,0,0.12)" aria-label="${p.name} 이미지">${paths[p.shape]}</svg>`;
+  return `<svg width="${w}" height="${Math.round(w * 220 / 150)}" viewBox="0 0 150 220" fill="${p.color}" stroke="rgba(0,0,0,0.12)" aria-label="${escapeText(p.name)} 이미지">${paths[p.shape]}</svg>`;
 }
 
 function priceRow(p) {
@@ -338,7 +349,8 @@ function topBar(withBack) {
 // ===================================================
 function HomePage() {
   const cats = ["전체", "상의", "하의", "아우터", "가방"];
-  const list = PRODUCTS.filter((p) => state.category === "전체" || p.category === state.category);
+  const list = PRODUCTS.filter((p) => state.category === "전체" || p.category === state.category)
+    .map(publishedProduct);
   return `${topBar(false)}
     <div class="banner"><b>데일리 베이직 위크</b><span>매일 입기 좋은 기본템 최대 30% 할인</span></div>
     <div class="chips">${cats.map((c) => `<button class="chip ${c === state.category ? "on" : ""}" onclick="state.category='${c}'; render()">${c}</button>`).join("")}</div>
@@ -346,7 +358,7 @@ function HomePage() {
       <button class="card" onclick="go('detail','${p.id}')">
         <div class="thumb">${productImage(p, 100)}</div>
         <p class="brand">${p.brand}</p>
-        <p class="name">${p.name}</p>
+        <p class="name">${escapeText(p.name)}</p>
         ${priceRow(p)}
         <p class="rv">★ ${p.rating} · 리뷰 ${p.reviews}</p>
       </button>`).join("")}
@@ -372,7 +384,8 @@ function DetailPage() {
     <div class="hero">${productImage(p, 220)}<span class="counter">1/5</span></div>
     <div class="info">
       <p class="brand">${p.brand} ›</p>
-      <p class="name">${p.name}</p>
+      <p class="name">${escapeText(p.name)}</p>
+      <p class="product-number">상품 번호 ${escapeText(p.itemNumber)}</p>
       ${p.discount ? `<p class="origin">${won(p.price)}</p>` : ""}
       ${priceRow(p)}
       <p class="rv">★ ${p.rating} · 리뷰 ${p.reviews}</p>
@@ -493,10 +506,10 @@ const cartTotal = () => state.cart.reduce((s, i) => s + salePrice(findProduct(i.
 function CartPage() {
   if (!state.cart.length) return `${topBar(true)}<div class="empty">장바구니가 비어 있어요<br><button class="btn" onclick="go('home')">쇼핑하러 가기</button></div>`;
   return `${topBar(true)}
-    ${state.cart.map((i, idx) => { const p = findProduct(i.id); return `
+    ${state.cart.map((i, idx) => { const p = publishedProduct(findProduct(i.id)); return `
       <div class="cart-item">
         <div class="thumb">${productImage(p, 50)}</div>
-        <div class="tx"><p>${p.name}</p><p class="op">${i.size} · ${won(salePrice(p))}</p>
+        <div class="tx"><p>${escapeText(p.name)}</p><p class="op">${i.size} · ${won(salePrice(p))}</p>
           <div class="qty"><button onclick="changeQty(${idx},-1)">−</button><span>${i.qty}</span><button onclick="changeQty(${idx},1)">+</button></div>
         </div>
         <button class="remove" onclick="removeItem(${idx})">삭제</button>
@@ -525,10 +538,15 @@ function render() {
   document.getElementById("app").innerHTML = pages[state.page]();
 }
 window.addEventListener("storage", (event) => {
-  if (state.page !== "detail") return;
+  if (state.page === "done") return;
   if (event.key !== null) {
-    if (event.key !== reviewKeyPrefix + findProduct(state.productId).itemId) return;
-    if (JSON.stringify(readApprovedReview(event.oldValue)) === JSON.stringify(readApprovedReview(event.newValue))) return;
+    const product = PRODUCTS.find(({ itemId }) => event.key === reviewKeyPrefix + itemId);
+    if (!product) return;
+    const before = readApprovedReview(event.oldValue);
+    const after = readApprovedReview(event.newValue);
+    if (state.page === "detail") {
+      if (product.id !== state.productId || JSON.stringify(before) === JSON.stringify(after)) return;
+    } else if (before?.name === after?.name) return;
   }
   const openSection = document.querySelector("#size-info[open] [data-size-info]:not([hidden])")?.dataset.sizeInfo;
   render();
